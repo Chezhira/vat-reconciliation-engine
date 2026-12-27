@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 from vat_reconciliation_engine.exceptions import as_exception_frame, exception_row
-from vat_reconciliation_engine.vat_rules import find_data_quality_exceptions, return_amount
+from vat_reconciliation_engine.vat_rules import find_data_quality_exceptions, money, return_amount
 
 
 @dataclass(frozen=True)
@@ -32,29 +32,28 @@ def build_reconciliation(data, config: dict) -> ReconciliationResult:
     mapping = config["return_box_mapping"]
     threshold = float(config["thresholds"]["material_variance"])
 
-    output_vat = float(data.sales["vat_amount"].sum())
-    input_vat = float(
-        data.purchases.loc[
-            data.purchases["claimed_in_return"].astype(str).str.lower() == "true",
-            "vat_amount",
-        ].sum()
-    )
+    if mapping["output_vat"].strip().upper() == mapping["input_vat"].strip().upper():
+        raise ValueError("Output and input VAT require different boxes")
+    output_vat = sum(map(money, data.sales["vat_amount"]))
+    claimed = data.purchases["claimed_in_return"].astype(str).str.lower() == "true"
+    input_vat = sum(map(money, data.purchases.loc[claimed, "vat_amount"]))
     return_output_vat = return_amount(data.vat_return, mapping["output_vat"])
     return_input_vat = return_amount(data.vat_return, mapping["input_vat"])
 
-    gl_balance = float(data.gl["credit"].sum() - data.gl["debit"].sum())
+    gl_balance = sum(map(money, data.gl["credit"])) - sum(map(money, data.gl["debit"]))
+    # Compare accruals only. Payments and refunds remain separate reconciling items.
     expected_gl_balance = output_vat - input_vat
 
     summary = ReconciliationSummary(
-        calculated_output_vat=round(output_vat, 2),
-        return_output_vat=round(return_output_vat, 2),
-        output_vat_variance=round(output_vat - return_output_vat, 2),
-        calculated_input_vat=round(input_vat, 2),
-        return_input_vat=round(return_input_vat, 2),
-        input_vat_variance=round(input_vat - return_input_vat, 2),
-        gl_control_balance=round(gl_balance, 2),
-        expected_gl_balance=round(expected_gl_balance, 2),
-        gl_control_variance=round(gl_balance - expected_gl_balance, 2),
+        calculated_output_vat=float(output_vat),
+        return_output_vat=float(return_output_vat),
+        output_vat_variance=float(output_vat - return_output_vat),
+        calculated_input_vat=float(input_vat),
+        return_input_vat=float(return_input_vat),
+        input_vat_variance=float(input_vat - return_input_vat),
+        gl_control_balance=float(gl_balance),
+        expected_gl_balance=float(expected_gl_balance),
+        gl_control_variance=float(gl_balance - expected_gl_balance),
     )
 
     return_reconciliation = [

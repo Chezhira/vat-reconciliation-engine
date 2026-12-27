@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
+
 import pandas as pd
 
 from vat_reconciliation_engine.exceptions import exception_row
@@ -62,8 +64,19 @@ def find_data_quality_exceptions(data) -> list[dict]:
     return rows
 
 
-def return_amount(vat_return: pd.DataFrame, box_code: str) -> float:
-    matches = vat_return.loc[vat_return["box_code"] == box_code, "amount"]
-    if matches.empty:
-        return 0.0
-    return float(matches.iloc[0])
+def money(value) -> Decimal:
+    try:
+        result = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError("Invalid VAT amount") from exc
+    if not result.is_finite() or result.adjusted() > 16 or result.as_tuple().exponent < -2:
+        raise ValueError("Expected a finite VAT amount with at most two decimal places")
+    return result
+
+
+def return_amount(vat_return: pd.DataFrame, box_code: str) -> Decimal:
+    codes = vat_return["box_code"].astype("string").str.strip().str.upper()
+    matches = vat_return.loc[codes == box_code.strip().upper(), "amount"]
+    if len(matches) != 1:
+        raise ValueError(f"Expected exactly one VAT return row for {box_code}")
+    return money(matches.iloc[0])
